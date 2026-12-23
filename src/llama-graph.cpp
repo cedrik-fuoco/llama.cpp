@@ -3717,6 +3717,7 @@ ggml_tensor * llm_graph_context::build_attn(
     ggml_tensor * v;
 
     ggml_tensor * kv_rows = inp->self_attn_mask.rows;
+    bool gather_host_kv = false;
 
     if (cparams.training) {
         GGML_ASSERT(mctx_cur->get_n_kv() == n_tokens);
@@ -3729,7 +3730,7 @@ ggml_tensor * llm_graph_context::build_attn(
 
         if (top_k) {
             const int64_t n_top = top_k->ne[0];
-            const bool gather_host_kv =
+            gather_host_kv =
                 cparams.flash_attn && !cparams.kv_offload_dir.empty() &&
                 ggml_backend_sched_get_n_backends(sched) > 1 &&
                 k->ne[3] == 1 && llama_kv_cache::tensor_in_file(k) && llama_kv_cache::tensor_in_file(v) &&
@@ -3759,7 +3760,10 @@ ggml_tensor * llm_graph_context::build_attn(
 
     auto * kq_mask = mask ? mask : inp->self_attn_mask.raw;
 
-    ggml_tensor * cur = build_attn_mha(q, k, v, kq_mask, kv_rows, kq_b, nullptr, sinks, v_mla, 0, kq_scale, il,
+    // top-k masked attention: pass the number of selected positions so FlashAttention can take its sparse path
+    // (llama.cpp PR #35176, adapted to the current top_k overload)
+    const int64_t n_kv_max = (top_k && !gather_host_kv) ? top_k->ne[0] : 0;
+    ggml_tensor * cur = build_attn_mha(q, k, v, kq_mask, kv_rows, kq_b, nullptr, sinks, v_mla, n_kv_max, kq_scale, il,
             mctx_cur->get_k_scale(il), mctx_cur->get_v_scale(il));
     cb(cur, "kqv_out", il);
 
