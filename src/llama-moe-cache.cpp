@@ -973,6 +973,12 @@ struct moe_cache_pins {
             budget /= n_dev;
         }
 #endif
+        if (const char * env = getenv("LLAMA_MOE_CACHE_PIN_MB")) {
+            const size_t mb = (size_t) atoll(env);
+            if (mb > 0) {
+                budget = mb*1024*1024;
+            }
+        }
         const size_t rem_free = ram_free > margin ? ram_free - margin : 0;
         const size_t rem      = std::min(budget > tab.total_bytes ? budget - tab.total_bytes : 0, rem_free);
 
@@ -3037,6 +3043,12 @@ void llama_moe_cache::set_matmul_backend(const llm_graph_context & g, ggml_tenso
 }
 
 llama_moe_cache_lookup llama_moe_cache::build_lookup(const llm_graph_context & g, const llama_moe_cache_layer & layer, ggml_tensor * selected_experts) const {
+    static const bool pin_only = getenv("LLAMA_MOE_CACHE_PIN_ONLY") != nullptr;
+    if (pin_only) {
+        // the cache stays out of the graphs: only the mmap'd weights it pinned in place are used
+        return {};
+    }
+
     const int32_t il = layer.il;
     ggml_context * ctx0 = g.ctx0;
 
@@ -3282,6 +3294,11 @@ uint32_t llama_moe_cache::borrow_n_tokens(const llama_model & model, ggml_backen
 }
 
 std::vector<ggml_backend_t> llama_moe_cache::borrow_backends() const {
+    if (getenv("LLAMA_MOE_CACHE_PIN_ONLY") != nullptr) {
+        // PIN_ONLY: the cache stays out of the graphs, so it does not borrow compute buffer for small ubatches either
+        // (the borrowed banks cost decode, which then runs the banks' fill + copies without using them)
+        return {};
+    }
     return pimpl->borrow_backends();
 }
 
